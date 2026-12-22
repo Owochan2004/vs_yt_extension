@@ -18,13 +18,12 @@
     const colorCtx = colorCanvas.getContext('2d', { willReadFrequently: true });
     let neonColor = { r: 0, g: 255, b: 200 };
 
-    // Control de ritmo conservado
-    let bassHistory = new Float32Array(25).fill(0);
-    let historyIdx = 0;
+    // Control de ritmo
+    let lastBass = 0;
     let kickCooldown = 0;
     let shakeOffset = 0;
 
-    // Cache de archivos abiertos
+    // Cache de archivos abiertos del Explorer
     let cachedOpenRows = [];
     let lastDomScan = 0;
 
@@ -53,12 +52,9 @@
                 background-color: rgba(12, 12, 16, 0.28) !important;
             }
 
-            /* ======================================================== */
-            /* 2. TEXTO DE LA TERMINAL (NÍTIDO Y CON SCROLL NATIVO)     */
-            /* ======================================================== */
+            /* 2. TEXTO DE LA TERMINAL */
             .xterm-rows {
                 font-weight: 600 !important;
-                /* Borde negro perimetral para máxima lectura sobre el video */
                 text-shadow: 
                     -1px -1px 0 #000,  
                      1px -1px 0 #000,
@@ -153,6 +149,85 @@
             .xterm-rows ::selection {
                 background-color: var(--yt-sel-bg, rgba(255, 255, 255, 0.35)) !important;
             }
+                /* 9. SUBIR EL EDITOR (Y SU .split-view-view) SOBRE TERMINAL / PORTS CUANDO HAY HOVER O AUTOCOMPLETADO */
+            .split-view-view:has(> .part.panel),
+            .monaco-workbench .part.panel {
+                z-index: 1 !important;
+            }
+
+            .split-view-view:has(.part.editor .suggest-widget.visible, .part.editor .monaco-hover, .part.editor .parameter-hints-widget.visible),
+            .monaco-workbench .part.editor:has(.suggest-widget.visible, .monaco-hover, .parameter-hints-widget.visible) {
+                z-index: 500 !important;
+            }
+
+            .monaco-workbench .overflowingContentWidgets,
+            .monaco-workbench .overflowingOverlayWidgets,
+            .monaco-editor .suggest-widget,
+            .monaco-editor .parameter-hints-widget,
+            .monaco-editor .monaco-hover {
+                z-index: 10000 !important;
+            }
+
+            /* También ocultar/bajar tooltips de pestañas mientras haya un popup abierto */
+            body:has(.suggest-widget.visible, .monaco-editor .monaco-hover, .parameter-hints-widget.visible) .workbench-hover-container {
+                z-index: 1 !important;
+                pointer-events: none !important;
+            }
+                /* VISUALIZADOR EN CUALQUIER VENTANA DEL PANEL INFERIOR */
+            .part.panel > .content {
+                position: relative !important;
+            }
+
+            /* Transparentar el fondo de Problems, Output, Debug Console, Terminal y Ports */
+            .monaco-workbench .part.panel .composite,
+            .monaco-workbench .part.panel .pane-body,
+            .monaco-workbench .part.panel .pane,
+            .monaco-workbench .part.panel .pane.expanded,
+            .monaco-workbench .part.panel .pane.horizontal,
+            .monaco-workbench .part.panel .pane.merged-header,
+            .monaco-workbench .part.panel .monaco-grid-view,
+            .monaco-workbench .part.panel .split-view-container,
+            .monaco-workbench .part.panel .split-view-view,
+            .monaco-workbench .part.panel .monaco-scrollable-element,
+            .monaco-workbench .part.panel .xterm-scrollable-element,
+            .monaco-workbench .part.panel .terminal-groups-container,
+            .monaco-workbench .part.panel .terminal-split-pane,
+            .monaco-workbench .part.panel .terminal-outer-container,
+            .monaco-workbench .part.panel .terminal-wrapper,
+            .monaco-workbench .part.panel .xterm,
+            .monaco-workbench .part.panel .xterm-viewport,
+            .monaco-workbench .part.panel .xterm-screen,
+            .monaco-workbench .part.panel .markers-panel-container,
+            .monaco-workbench .part.panel .markers-panel,
+            .monaco-workbench .part.panel .output-view,
+            .monaco-workbench .part.panel .repl,
+            .monaco-workbench .part.panel .repl-tree,
+            .monaco-workbench .part.panel .monaco-list,
+            .monaco-workbench .part.panel .monaco-list-rows,
+            .monaco-workbench .part.panel .monaco-editor,
+            .monaco-workbench .part.panel .monaco-editor-background,
+            .monaco-workbench .part.panel .monaco-editor .margin,
+            .monaco-workbench .part.panel .monaco-editor .overflow-guard {
+                background: transparent !important;
+                background-color: transparent !important;
+            }
+
+            /* Bordeado negro en el texto de Problems, Output, Debug Console y Ports */
+            .part.panel .monaco-list-row,
+            .part.panel .monaco-editor .view-lines {
+                text-shadow:
+                    -1px -1px 0 #000,
+                     1px -1px 0 #000,
+                    -1px  1px 0 #000,
+                     1px  1px 0 #000,
+                     0 0 3px #000,
+                     0 2px 4px rgba(0, 0, 0, 0.95) !important;
+            }
+
+            /* Input de Debug Console con leve tinte para ubicarlo fácil */
+            .part.panel .repl-input-wrapper {
+                background-color: rgba(12, 12, 16, 0.55) !important;
+            }
         `;
         document.head.appendChild(style);
     }
@@ -180,30 +255,19 @@
 
         initWS();
         attachTerminalCanvas();
-    }
 
-    function getActiveTerminalScreen() {
-        const screens = document.querySelectorAll('.terminal-wrapper .xterm-screen, .xterm .xterm-screen');
-        for (let i = 0; i < screens.length; i++) {
-            const s = screens[i];
-            if (s.offsetParent !== null && s.clientWidth > 0 && s.clientHeight > 0) {
-                return s;
-            }
+        if (!isDrawing) {
+            isDrawing = true;
+            drawLoop();
         }
-        for (let i = 0; i < screens.length; i++) {
-            if (screens[i].offsetParent !== null) return screens[i];
-        }
-        return screens[0] || null;
     }
 
     function attachTerminalCanvas() {
-        const screen = getActiveTerminalScreen();
-        if (!screen || !screen.parentElement) {
+        const panelContent = document.querySelector('.part.panel > .content');
+        if (!panelContent) {
             setTimeout(attachTerminalCanvas, 200);
             return;
         }
-
-        const xterm = screen.parentElement;
 
         if (!canvas) {
             canvas = document.createElement('canvas');
@@ -214,32 +278,30 @@
             canvas.style.width = '100%';
             canvas.style.height = '100%';
             canvas.style.pointerEvents = 'none';
+            canvas.style.zIndex = '0';
             canvas.style.opacity = '0.90';
             ctx = canvas.getContext('2d');
         }
 
-        // Al insertarlo ANTES de screen, el navegador dibuja el texto por encima sin romper eventos
-        if (canvas.parentElement !== xterm) {
-            xterm.insertBefore(canvas, screen);
+        if (canvas.parentElement !== panelContent) {
+            panelContent.prepend(canvas);
         }
 
-        if (xterm.clientWidth > 0 && xterm.clientHeight > 0) {
-            if (canvas.width !== xterm.clientWidth || canvas.height !== xterm.clientHeight) {
-                canvas.width = xterm.clientWidth;
-                canvas.height = xterm.clientHeight;
+        const updateSize = () => {
+            if (panelContent.clientWidth > 0 && panelContent.clientHeight > 0) {
+                if (canvas.width !== panelContent.clientWidth || canvas.height !== panelContent.clientHeight) {
+                    canvas.width = panelContent.clientWidth;
+                    canvas.height = panelContent.clientHeight;
+                }
             }
-        }
+        };
+        updateSize();
 
         if (terminalResizeObserver) {
             terminalResizeObserver.disconnect();
         }
-        terminalResizeObserver = new ResizeObserver(() => {
-            if (xterm.clientWidth > 0 && xterm.clientHeight > 0) {
-                canvas.width = xterm.clientWidth;
-                canvas.height = xterm.clientHeight;
-            }
-        });
-        terminalResizeObserver.observe(xterm);
+        terminalResizeObserver = new ResizeObserver(updateSize);
+        terminalResizeObserver.observe(panelContent);
     }
 
     function setupAudio(stream) {
@@ -259,44 +321,42 @@
             const audioStream = new MediaStream(stream.getAudioTracks());
             const source = audioCtx.createMediaStreamSource(audioStream);
             source.connect(analyser);
-
-            if (!isDrawing) {
-                isDrawing = true;
-                drawLoop();
-            }
         } catch(e) {}
     }
 
     function updateOpenTabsCache() {
         const now = performance.now();
-        if (now - lastDomScan < 1000) return;
+        if (now - lastDomScan < 700) return;
         lastDomScan = now;
 
         const openTabElements = document.querySelectorAll('.tabs-and-actions-container .tab .label-name, .tab .tab-label');
         const openNames = new Set(Array.from(openTabElements).map(el => el.textContent.trim()));
 
         const explorerRows = document.querySelectorAll('.explorer-viewlet .monaco-list-row');
-        const nextActive = [];
+        const nextActiveExplorer = [];
 
         explorerRows.forEach(row => {
             const label = row.querySelector('.label-name');
             if (label && openNames.has(label.textContent.trim())) {
-                nextActive.push({ row, label });
-            } else if (row.style.borderLeft) {
-                label.style.color = '';
-                label.style.fontWeight = '';
-                label.style.textShadow = '';
-                row.style.transform = '';
-                row.style.borderLeft = '';
-                row.style.backgroundColor = '';
+                nextActiveExplorer.push({ row, label });
+            } else {
+                if (row && row.style && row.style.borderLeft) {
+                    row.style.removeProperty('border-left');
+                    row.style.removeProperty('transform');
+                    row.style.removeProperty('background-color');
+                }
+                if (label && label.style && label.style.textShadow) {
+                    label.style.removeProperty('color');
+                    label.style.removeProperty('font-weight');
+                    label.style.removeProperty('text-shadow');
+                }
             }
         });
-
-        cachedOpenRows = nextActive;
+        cachedOpenRows = nextActiveExplorer;
     }
 
     let frameCount = 0;
-    function updateExplorerNeon(bassPulse, rawBass) {
+    function updateAllVisualEffects(bassPulse, rawBass) {
         frameCount++;
 
         if (frameCount % 10 === 0 && video && video.readyState >= 2) {
@@ -324,12 +384,12 @@
             } catch(e) {}
         }
 
-        // Tus valores exactos de vibración conservados
+        // CONTROL DE RETUMBO: Subido a 3.5px para que sea claramente visible
         if (kickCooldown > 0) {
             kickCooldown--;
             if (kickCooldown <= 2) shakeOffset = 0;
-        } else if (rawBass > 150 && (rawBass - lastBass > 11)) {
-            shakeOffset = 1.5;
+        } else if (rawBass > 140 && (rawBass - lastBass > 9)) {
+            shakeOffset = 3.5; // Salto visible de 3.5px
             kickCooldown = 5;
         }
         lastBass = rawBass;
@@ -341,24 +401,55 @@
         const displayColor = isTooDark ? '#ffffff' : `rgb(${r}, ${g}, ${b})`;
         const glowColor = isTooDark ? 'rgba(255, 255, 255, 0.85)' : `rgb(${r}, ${g}, ${b})`;
 
-        updateOpenTabsCache();
+        const glowPx = Math.round(bassPulse * 12);
+        const shadowText = bassPulse > 0.15 
+            ? `0 0 1px #fff, 0 0 ${glowPx}px ${glowColor}, 0 0 ${glowPx * 2}px ${glowColor}` 
+            : (isTooDark ? '0 0 2px rgba(255,255,255,0.7)' : 'none');
 
-        for (let i = 0; i < cachedOpenRows.length; i++) {
-            const { row, label } = cachedOpenRows[i];
-            const glowPx = Math.round(bassPulse * 12);
+        // 1. ANIMAR ARCHIVOS DEL EXPLORER
+        try {
+            updateOpenTabsCache();
+            for (let i = 0; i < cachedOpenRows.length; i++) {
+                const { row, label } = cachedOpenRows[i];
+                if (label && label.style) {
+                    label.style.setProperty('color', displayColor, 'important');
+                    label.style.setProperty('font-weight', 'bold', 'important');
+                    label.style.setProperty('text-shadow', shadowText, 'important');
+                }
+                if (row && row.style) {
+                    row.style.setProperty('transform', shakeOffset !== 0 ? `translateX(${shakeOffset}px)` : 'none', 'important');
+                    row.style.setProperty('border-left', `3px solid ${glowColor}`, 'important');
+                    row.style.setProperty('background-color', bassPulse > 0.30 
+                        ? (isTooDark ? `rgba(255, 255, 255, ${bassPulse * 0.12})` : `rgba(${r}, ${g}, ${b}, ${bassPulse * 0.15})`)
+                        : 'transparent', 'important');
+                }
+            }
+        } catch(err) {}
 
-            label.style.color = displayColor;
-            label.style.fontWeight = 'bold';
-            label.style.textShadow = bassPulse > 0.15 
-                ? `0 0 1px #fff, 0 0 ${glowPx}px ${glowColor}, 0 0 ${glowPx * 2}px ${glowColor}` 
-                : (isTooDark ? '0 0 2px rgba(255,255,255,0.7)' : 'none');
+        // 2. ANIMAR PESTAÑAS DE TERMINAL (DIRECTO A span.monaco-highlighted-label Y A LA CAJA)
+        try {
+            const termEntries = document.querySelectorAll('.terminal-tabs-entry');
+            if (termEntries && termEntries.length > 0) {
+                const bgTabVal = bassPulse > 0.25 
+                    ? (isTooDark ? `rgba(255, 255, 255, ${bassPulse * 0.12})` : `rgba(${r}, ${g}, ${b}, ${bassPulse * 0.15})`)
+                    : 'transparent';
 
-            row.style.transform = shakeOffset !== 0 ? `translateX(${shakeOffset}px)` : 'none';
-            row.style.borderLeft = `3px solid ${glowColor}`;
-            row.style.backgroundColor = bassPulse > 0.30 
-                ? (isTooDark ? `rgba(255, 255, 255, ${bassPulse * 0.12})` : `rgba(${r}, ${g}, ${b}, ${bassPulse * 0.15})`)
-                : 'transparent';
-        }
+                for (let k = 0; k < termEntries.length; k++) {
+                    const entry = termEntries[k];
+
+                    // FORZAR COLOR DIRECTO A TODAS LAS ETIQUETAS INTERNAS (INCLUYENDO monaco-highlighted-label Y CODICONS)
+                    entry.querySelectorAll('span, .monaco-highlighted-label, .label-name, .codicon').forEach(child => {
+                        child.style.setProperty('color', displayColor, 'important');
+                        child.style.setProperty('text-shadow', shadowText, 'important');
+                    });
+
+                    // Retumbo visible de 3.5px y borde neón lateral
+                    entry.style.setProperty('transform', shakeOffset !== 0 ? `translateX(${shakeOffset}px)` : 'none', 'important');
+                    entry.style.setProperty('border-left', `3px solid ${glowColor}`, 'important');
+                    entry.style.setProperty('background-color', bgTabVal, 'important');
+                }
+            }
+        } catch(err) {}
     }
 
     let lastRenderTime = 0;
@@ -370,21 +461,26 @@
         if (timestamp - lastRenderTime < FRAME_INTERVAL) return;
         lastRenderTime = timestamp;
 
-        if (!analyser || !dataArray) return;
-        analyser.getByteFrequencyData(dataArray);
+        let bassPulse = 0;
+        let rawBass = 0;
 
-        const rawBass = (dataArray[1] + dataArray[2] + dataArray[3] + dataArray[4]) / 4;
-        const bassPulse = Math.min(1, Math.max(0, (rawBass - 40) / 150));
+        if (analyser && dataArray) {
+            analyser.getByteFrequencyData(dataArray);
+            rawBass = (dataArray[1] + dataArray[2] + dataArray[3] + dataArray[4]) / 4;
+            bassPulse = Math.min(1, Math.max(0, (rawBass - 40) / 150));
+        }
 
-        updateExplorerNeon(bassPulse, rawBass);
+        try {
+            updateAllVisualEffects(bassPulse, rawBass);
+        } catch(e) {}
 
         if (!ctx || !canvas || !video || video.readyState < 2) return;
 
         const nowMs = performance.now();
-        if (nowMs - lastTermCheck > 300 || (canvas && (!canvas.parentElement || canvas.parentElement.offsetParent === null))) {
+        if (nowMs - lastTermCheck > 500) {
             lastTermCheck = nowMs;
-            const activeScreen = getActiveTerminalScreen();
-            if (activeScreen && activeScreen.parentElement && canvas.parentElement !== activeScreen.parentElement) {
+            const panelContent = document.querySelector('.part.panel > .content');
+            if (panelContent && canvas && canvas.parentElement !== panelContent) {
                 attachTerminalCanvas();
             }
         }
@@ -406,7 +502,7 @@
 
         for (let i = 0; i < numBarsPerSide; i++) {
             const binIndex = Math.min(63, Math.floor(Math.pow(i / numBarsPerSide, 1.4) * 45) + 1);
-            const rawFreq = dataArray[binIndex] || 0;
+            const rawFreq = (dataArray && dataArray[binIndex]) ? dataArray[binIndex] : 0;
 
             const cleanFreq = Math.max(0, rawFreq - NOISE_FLOOR);
             const boostedFreq = Math.min(255, cleanFreq * SENSITIVITY);

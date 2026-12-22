@@ -64,4 +64,4 @@ Antes de instalar, asegúrate de contar con lo siguiente:
 
 ## 👤 Autor
 
-Creado por [jhonr](https://github.com/Owochan2004).
+Creado por (https://github.com/Owochan2004).

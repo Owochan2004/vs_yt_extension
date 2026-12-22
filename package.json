@@ -2,7 +2,7 @@
   "name": "vscode-yt-background",
   "displayName": "YouTube Background & Visualizer",
   "description": "Fondo y visualizador de YouTube sincronizado en tiempo real",
-  "version": "1.0.0",
+  "version": "1.0.5",
   "publisher": "jhonr",
   "icon": "icon.png",
   "repository": {
